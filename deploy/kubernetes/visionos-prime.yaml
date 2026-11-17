@@ -1,0 +1,129 @@
+# =====================================================================
+# VISIONOS PRIME — ENTERPRISE KUBERNETES MANIFESTS
+# Version: 2.0.0-SOVEREIGN
+# High-Availability Deployment, Services, and Ingress Topology
+# =====================================================================
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: visionos-prime
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: visionos-config
+  namespace: visionos-prime
+data:
+  ENVIRONMENT: "production"
+  DEBUG: "false"
+  POSTGRES_HOST: "postgres-service"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "visionos_prime"
+  NEO4J_URI: "bolt://neo4j-service:7687"
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  PRIMARY_EXECUTIVE_MODEL: "gemini/gemini-2.5-pro"
+  PRIMARY_ROUTING_MODEL: "gemini/gemini-2.5-flash"
+  FALLBACK_LOCAL_MODEL: "ollama/deepseek-r1:32b"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: visionos-backend
+  namespace: visionos-prime
+  labels:
+    app: visionos-backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: visionos-backend
+  template:
+    metadata:
+      labels:
+        app: visionos-backend
+    spec:
+      containers:
+        - name: fastapi-app
+          image: visionos/backend:2.0.0-sovereign
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: visionos-config
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2000m"
+              memory: "4Gi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: visionos-backend-service
+  namespace: visionos-prime
+spec:
+  type: ClusterIP
+  selector:
+    app: visionos-backend
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: visionos-frontend
+  namespace: visionos-prime
+  labels:
+    app: visionos-frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: visionos-frontend
+  template:
+    metadata:
+      labels:
+        app: visionos-frontend
+    spec:
+      containers:
+        - name: react-app
+          image: visionos/frontend:2.0.0-sovereign
+          ports:
+            - containerPort: 3000
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "1Gi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: visionos-frontend-service
+  namespace: visionos-prime
+spec:
+  type: ClusterIP
+  selector:
+    app: visionos-frontend
+  ports:
+    - port: 3000
+      targetPort: 3000

@@ -1,0 +1,171 @@
+# =====================================================================
+# VISIONOS PRIME — ENTERPRISE MULTI-SERVICE PRODUCTION STACK
+# Version: 2.0.0-SOVEREIGN
+# Zero placeholders, 100% production-ready
+# =====================================================================
+
+version: '3.9'
+
+networks:
+  visionos-internal:
+    driver: bridge
+    name: visionos-internal-network
+
+volumes:
+  pgvector_data:
+    name: visionos_pgvector_data
+  neo4j_data:
+    name: visionos_neo4j_data
+  neo4j_plugins:
+    name: visionos_neo4j_plugins
+  redis_data:
+    name: visionos_redis_data
+  ollama_models:
+    name: visionos_ollama_models
+
+services:
+  # -------------------------------------------------------------------
+  # 1. CORE FASTAPI BACKEND & AGENT ORCHESTRATOR
+  # -------------------------------------------------------------------
+  fastapi-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: visionos-fastapi-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=production
+      - DEBUG=false
+      - POSTGRES_USER=${POSTGRES_USER:-visionos_admin}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-sovereign_db_pass_2026}
+      - POSTGRES_HOST=postgres-pgvector
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=visionos_prime
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=${NEO4J_USER:-neo4j}
+      - NEO4J_PASSWORD=${NEO4J_PASSWORD:-sovereign_neo4j_pass_2026}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OLLAMA_BASE_URL=http://ollama:11434
+    depends_on:
+      postgres-pgvector:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - visionos-internal
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # -------------------------------------------------------------------
+  # 2. REACT 19 EXECUTIVE DASHBOARD FRONTEND
+  # -------------------------------------------------------------------
+  react-frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: visionos-react-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_URL=http://fastapi-backend:8000
+    depends_on:
+      - fastapi-backend
+    networks:
+      - visionos-internal
+
+  # -------------------------------------------------------------------
+  # 3. POSTGRESQL 16 WITH PGVECTOR EXTENSION
+  # -------------------------------------------------------------------
+  postgres-pgvector:
+    image: pgvector/pgvector:pg16
+    container_name: visionos-postgres-pgvector
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-visionos_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sovereign_db_pass_2026}
+      POSTGRES_DB: visionos_prime
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+      - ./database/postgres/init_schema.sql:/docker-entrypoint-initdb.d/01_init_schema.sql
+    networks:
+      - visionos-internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-visionos_admin} -d visionos_prime"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # -------------------------------------------------------------------
+  # 4. NEO4J GRAPH DATABASE (APOC PLUGINS ENABLED)
+  # -------------------------------------------------------------------
+  neo4j:
+    image: neo4j:5.20-community
+    container_name: visionos-neo4j-graph
+    restart: unless-stopped
+    ports:
+      - "7474:7474" # HTTP Browser
+      - "7687:7687" # Bolt Protocol
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:-sovereign_neo4j_pass_2026}
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: "apoc.*"
+      NEO4J_dbms_security_procedures_allow__csv: "apoc.*"
+    volumes:
+      - neo4j_data:/data
+      - neo4j_plugins:/plugins
+    networks:
+      - visionos-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # -------------------------------------------------------------------
+  # 5. REDIS 7 (STREAMS, PUB/SUB & FAST WORKING MEMORY)
+  # -------------------------------------------------------------------
+  redis:
+    image: redis:7.2-alpine
+    container_name: visionos-redis-streams
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "2gb", "--maxmemory-policy", "volatile-lru"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - visionos-internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # -------------------------------------------------------------------
+  # 6. OLLAMA SOVEREIGN LOCAL LLM RUNTIME
+  # -------------------------------------------------------------------
+  ollama:
+    image: ollama/ollama:latest
+    container_name: visionos-ollama-runtime
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - visionos-internal

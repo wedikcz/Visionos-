@@ -1,0 +1,6 @@
+{
+  "name": "VisionOS Prime",
+  "description": "Enterprise-grade AI Executive Operating System featuring autonomous multi-agent orchestration, 7-tier memory fabric, and real-time operational telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
