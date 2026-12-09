@@ -16,6 +16,7 @@ import { SwarmMatrixView } from './components/views/SwarmMatrixView';
 import { MemoryFabricView } from './components/views/MemoryFabricView';
 import { AuditLedgerView } from './components/views/AuditLedgerView';
 import { SystemHealthView } from './components/views/SystemHealthView';
+import { SpatialInteractionView } from './components/views/SpatialInteractionView';
 import { SovereignApprovalModal } from './components/modals/SovereignApprovalModal';
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
 import { useVisionOSStore } from './store/visionosStore';
@@ -45,6 +46,7 @@ export default function App() {
           {activeView === 'memory_fabric' && <MemoryFabricView />}
           {activeView === 'audit_ledger' && <AuditLedgerView />}
           {activeView === 'system_health' && <SystemHealthView />}
+          {activeView === 'spatial_vision' && <SpatialInteractionView />}
         </main>
       </div>
 

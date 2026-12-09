@@ -29,7 +29,8 @@ export type ActiveView =
   | 'agent_swarms'
   | 'memory_fabric'
   | 'audit_ledger'
-  | 'system_health';
+  | 'system_health'
+  | 'spatial_vision';
 
 export interface SovereignApprovalRequest {
   id: string;

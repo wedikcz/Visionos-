@@ -16,6 +16,7 @@ import {
   Activity,
   Terminal,
   CircleDot,
+  Eye,
 } from 'lucide-react';
 import { useVisionOSStore, ActiveView } from '../../store/visionosStore';
 import { AgentStatus } from '../../types/domain';
@@ -42,6 +43,7 @@ export const Sidebar: React.FC = () => {
       badge: pendingApprovals.length > 0 ? `${pendingApprovals.length}` : undefined,
     },
     { id: 'system_health', label: 'Live Telemetry', icon: Activity },
+    { id: 'spatial_vision', label: 'Spatial RLVision', icon: Eye, badge: 'AR/VR' },
   ];
 
   const getStatusColor = (status: AgentStatus) => {

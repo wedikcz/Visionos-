@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from backend.app.core.config import settings
 from backend.app.db.connections import init_databases, close_databases, check_database_health
 from backend.app.services.litellm_gateway import gateway_service
-from backend.app.api.v1.endpoints import gateway, realtime
+from backend.app.api.v1.endpoints import gateway, realtime, spatial
 from backend.app.realtime.websocket_manager import ws_manager
 
 # Configure Enterprise Structured Logging
@@ -129,3 +129,4 @@ async def root():
 # Mount API Version 1 Routers
 app.include_router(gateway.router, prefix="/api/v1")
 app.include_router(realtime.router, prefix="/api/v1")
+app.include_router(spatial.router, prefix="/api/v1")
