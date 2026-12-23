@@ -7,12 +7,14 @@ Zero placeholders, production-ready.
 from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 from typing import Any, Dict, Optional
 from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, status
 from fastapi.responses import StreamingResponse
+from backend.app.core.redis_keys import STREAM_TELEMETRY_SENSORY
 from backend.app.realtime.websocket_manager import ws_manager
 from backend.app.db.connections import check_database_health, get_redis_client
 from backend.app.services.litellm_gateway import gateway_service
@@ -81,18 +83,36 @@ async def websocket_executive_endpoint(websocket: WebSocket, client_id: Optional
                 )
 
             elif action == "TRIGGER_TASK":
-                # Asynchronously trigger LangGraph orchestrator
+                # Asynchronously trigger LangGraph orchestrator with correlation ID
                 task_data = msg.get("payload", {})
+                task_id = str(task_data.get("task_id") or uuid4())
                 asyncio.create_task(
-                    _execute_agent_task_async(task_data, cid)
+                    _execute_agent_task_async(task_data, cid, task_id)
                 )
                 await ws_manager.send_personal_message(
-                    {"type": "TASK_INITIATED", "title": task_data.get("title", "Autonomous Task")}, cid
+                    {
+                        "type": "TASK_INITIATED",
+                        "task_id": task_id,
+                        "client_task_id": task_data.get("client_task_id"),
+                        "title": task_data.get("title", "Autonomous Task"),
+                    },
+                    cid,
                 )
 
             elif action == "APPROVE_SOVEREIGN":
                 approval_id = msg.get("approval_id")
                 decision = msg.get("decision", "APPROVED")
+                decided_at = datetime.now(timezone.utc).isoformat()
+                canonical = json.dumps(
+                    {
+                        "approval_id": approval_id,
+                        "decision": decision,
+                        "decided_at": decided_at,
+                        "client_id": cid,
+                    },
+                    sort_keys=True,
+                )
+                signature_sha256 = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
                 logger.info(f"Sovereign decision received for {approval_id}: {decision}")
                 await ws_manager.broadcast_to_room(
                     "approvals",
@@ -100,7 +120,8 @@ async def websocket_executive_endpoint(websocket: WebSocket, client_id: Optional
                         "type": "APPROVAL_RESOLVED",
                         "approval_id": approval_id,
                         "decision": decision,
-                        "decided_at": datetime.now(timezone.utc).isoformat(),
+                        "decided_at": decided_at,
+                        "signature_sha256": signature_sha256,
                     },
                 )
 
@@ -116,10 +137,15 @@ async def websocket_executive_endpoint(websocket: WebSocket, client_id: Optional
         ws_manager.disconnect(cid)
 
 
-async def _execute_agent_task_async(task_payload: Dict[str, Any], client_id: str) -> None:
+async def _execute_agent_task_async(
+    task_payload: Dict[str, Any],
+    client_id: str,
+    task_id: Optional[str] = None,
+) -> None:
     """Spawns LangGraph execution and broadcasts updates via WebSocket."""
+    resolved_task_id = task_id or str(uuid4())
     initial_state = {
-        "task_id": str(uuid4()),
+        "task_id": resolved_task_id,
         "title": task_payload.get("title", "Autonomous Directive"),
         "objective": task_payload.get("objective", "Execute high-level strategic directive."),
         "priority": task_payload.get("priority", "NORMAL"),
@@ -177,16 +203,42 @@ async def sse_telemetry_stream():
         try:
             while True:
                 now_iso = datetime.now(timezone.utc).isoformat()
-                # Synthesize live telemetry snapshot
-                metric_tick = {
-                    "timestamp": now_iso,
-                    "active_agents": 5,
-                    "token_velocity_per_sec": 420,
-                    "avg_latency_ms": 118.4,
-                    "cpu_usage_pct": 14.2,
-                    "memory_mb": 512.6,
-                    "queue_depth": 0,
-                }
+                try:
+                    redis = get_redis_client()
+                    entries = await redis.xrevrange(STREAM_TELEMETRY_SENSORY, count=1)
+                    if entries:
+                        entry_id, fields = entries[0]
+                        metric_tick = {
+                            "stream_id": entry_id,
+                            "timestamp": fields.get("timestamp", now_iso),
+                            "agent_id": fields.get("agent_id", "cluster"),
+                            "cpu_usage_pct": float(fields.get("cpu_percent", 0.0)),
+                            "memory_mb": float(fields.get("memory_mb", 0.0)),
+                            "active_threads": int(fields.get("active_threads", 0)),
+                            "token_velocity_per_sec": int(fields.get("in_flight_tokens", 0)),
+                            "queue_depth": int(fields.get("queue_depth", 0)),
+                            "error_rate": float(fields.get("error_rate", 0.0)),
+                            "source": "redis_stream",
+                        }
+                    else:
+                        metric_tick = {
+                            "timestamp": now_iso,
+                            "agent_id": "cluster",
+                            "cpu_usage_pct": 0.0,
+                            "memory_mb": 0.0,
+                            "active_threads": 0,
+                            "token_velocity_per_sec": 0,
+                            "queue_depth": 0,
+                            "error_rate": 0.0,
+                            "source": "stream_empty",
+                        }
+                except Exception as redis_err:
+                    logger.debug(f"Telemetry SSE Redis read unavailable: {redis_err}")
+                    metric_tick = {
+                        "timestamp": now_iso,
+                        "source": "redis_unavailable",
+                        "error": str(redis_err),
+                    }
                 yield f"event: telemetry\ndata: {json.dumps(metric_tick)}\n\n"
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:

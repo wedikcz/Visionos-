@@ -129,11 +129,11 @@ export const GlobalSearchModal: React.FC = () => {
 
     // 4. Memory Fabric Entries
     const memoryKeywords = [
-      { key: 'vector', title: 'Tier 4: pgvector HNSW Index', sub: 'Cosine distance similarity with Ebbinghaus decay' },
-      { key: 'failover', title: 'Tier 5: SOP-SYS-FAILOVER-01', sub: 'Standard Operating Procedure for cloud-to-local failover' },
-      { key: 'redis', title: 'Tier 1: Redis Fast KV Scratchpad', sub: 'Volatile agent context and TTL-governed working hypotheses' },
-      { key: 'neo4j', title: 'Tier 6: Relational Knowledge Graph', sub: 'APOC topological knowledge and dependency traversal' },
-      { key: 'cold', title: 'Tier 7: Immutable Cold Storage', sub: 'Cryptographically sealed Parquet/S3 historical bundles' },
+      { key: 'vector', title: 'Tier 4: gemini-embedding-2 Vector Search', sub: 'Real 3072-dim cosine similarity with Ebbinghaus decay' },
+      { key: 'failover', title: 'Tier 5: JSON Schema Contracts', sub: 'Reusable Summary, Invoice, UI Audit, and custom extraction schemas' },
+      { key: 'local', title: 'Tier 1: Working Memory (localStorage)', sub: 'Persisted VLM studio sessions and prompt drafts' },
+      { key: 'graph', title: 'Tier 6: Cytoscape Topology Graph', sub: 'Interactive agent, task, and dependency traversal' },
+      { key: 'cold', title: 'Tier 7: SHA-256 Audit & JSON Sync', sub: 'Tamper-evident audit ledger and portable JSON bundles' },
     ];
 
     memoryKeywords.forEach((m, idx) => {

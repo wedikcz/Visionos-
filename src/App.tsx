@@ -20,41 +20,40 @@ import { SpatialInteractionView } from './components/views/SpatialInteractionVie
 import { SovereignApprovalModal } from './components/modals/SovereignApprovalModal';
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal';
 import { useVisionOSStore } from './store/visionosStore';
-import { useRealtimeStream } from './hooks/useRealtimeStream';
+import { RealtimeProvider } from './context/RealtimeContext';
 
 export default function App() {
-  const { activeView } = useVisionOSStore();
-
-  // Initialize real-time telemetry streaming and WebSocket bridge
-  useRealtimeStream();
+  const activeView = useVisionOSStore((s) => s.activeView);
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-slate-950 text-slate-100 overflow-hidden font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
-      {/* Executive Command Header */}
-      <Header />
+    <RealtimeProvider>
+      <div className="flex flex-col h-screen w-screen bg-slate-950 text-slate-100 overflow-hidden font-sans selection:bg-cyan-500/30 selection:text-cyan-200">
+        {/* Executive Command Header */}
+        <Header />
 
-      {/* Main Workspace Frame */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left Control Sidebar */}
-        <Sidebar />
+        {/* Main Workspace Frame */}
+        <div className="flex flex-1 overflow-hidden">
+          {/* Left Control Sidebar */}
+          <Sidebar />
 
-        {/* Dynamic Viewport Surface */}
-        <main className="flex-1 overflow-y-auto bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(14,24,48,0.6),rgba(9,13,22,1))]">
-          {activeView === 'command_deck' && <CommandDeck />}
-          {activeView === 'graph_explorer' && <GraphExplorerView />}
-          {activeView === 'agent_swarms' && <SwarmMatrixView />}
-          {activeView === 'memory_fabric' && <MemoryFabricView />}
-          {activeView === 'audit_ledger' && <AuditLedgerView />}
-          {activeView === 'system_health' && <SystemHealthView />}
-          {activeView === 'spatial_vision' && <SpatialInteractionView />}
-        </main>
+          {/* Dynamic Viewport Surface */}
+          <main className="flex-1 overflow-y-auto bg-[radial-gradient(ellipse_80%_80%_at_50%_-20%,rgba(14,24,48,0.6),rgba(9,13,22,1))]">
+            {activeView === 'command_deck' && <CommandDeck />}
+            {activeView === 'graph_explorer' && <GraphExplorerView />}
+            {activeView === 'agent_swarms' && <SwarmMatrixView />}
+            {activeView === 'memory_fabric' && <MemoryFabricView />}
+            {activeView === 'audit_ledger' && <AuditLedgerView />}
+            {activeView === 'system_health' && <SystemHealthView />}
+            {activeView === 'spatial_vision' && <SpatialInteractionView />}
+          </main>
+        </div>
+
+        {/* Sovereign Human-in-the-Loop Decision Modal */}
+        <SovereignApprovalModal />
+
+        {/* Global Omnisearch Modal (Ctrl+K) */}
+        <GlobalSearchModal />
       </div>
-
-      {/* Sovereign Human-in-the-Loop Decision Modal */}
-      <SovereignApprovalModal />
-
-      {/* Global Omnisearch Modal (Ctrl+K) */}
-      <GlobalSearchModal />
-    </div>
+    </RealtimeProvider>
   );
 }

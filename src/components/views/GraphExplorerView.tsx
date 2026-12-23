@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * VisionOS Prime - Graph Explorer View (Phase 8 Production Ready)
- * Interactive Neo4j knowledge topology powered by Cytoscape.js.
+ * Interactive live knowledge topology powered by Cytoscape.js.
  */
 
 import React from 'react';

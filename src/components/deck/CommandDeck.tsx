@@ -21,7 +21,12 @@ import {
   ArrowRight,
   TrendingUp,
 } from 'lucide-react';
-import { useVisionOSStore } from '../../store/visionosStore';
+import {
+  useVisionOSStore,
+  selectPendingApprovalsCount,
+} from '../../store/visionosStore';
+import { useRealtime } from '../../context/RealtimeContext';
+import { computeSha256Hex } from '../../utils/crypto';
 import {
   TaskPriority,
   SecurityClearance,
@@ -30,14 +35,16 @@ import {
 } from '../../types/domain';
 
 export const CommandDeck: React.FC = () => {
-  const {
-    agents,
-    tasks,
-    latestTelemetry,
-    pendingApprovals,
-    addTask,
-    setActiveView,
-  } = useVisionOSStore();
+  const agents = useVisionOSStore((s) => s.agents);
+  const tasks = useVisionOSStore((s) => s.tasks);
+  const latestTelemetry = useVisionOSStore((s) => s.latestTelemetry);
+  const pendingCount = useVisionOSStore(selectPendingApprovalsCount);
+  const executionMode = useVisionOSStore((s) => s.executionMode);
+  const addTask = useVisionOSStore((s) => s.addTask);
+  const updateTaskStatus = useVisionOSStore((s) => s.updateTaskStatus);
+  const addAuditLog = useVisionOSStore((s) => s.addAuditLog);
+  const setActiveView = useVisionOSStore((s) => s.setActiveView);
+  const { sendCommand } = useRealtime();
 
   // Directive Form State
   const [title, setTitle] = useState('');
@@ -46,36 +53,108 @@ export const CommandDeck: React.FC = () => {
   const [clearance, setClearance] = useState<SecurityClearance>(SecurityClearance.INTERNAL);
   const [criteriaInput, setCriteriaInput] = useState('Pass rigorous verification criteria\nProduce deterministic output artifacts');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [dispatchNotice, setDispatchNotice] = useState<{ kind: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
-  const handleDispatchDirective = (e: React.FormEvent) => {
+  const handleDispatchDirective = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !objective.trim()) return;
 
     setIsSubmitting(true);
-    const newTaskId = `task-${Date.now().toString().slice(-4)}`;
+    setDispatchNotice(null);
+    const nowIso = new Date().toISOString();
+    const clientTaskId = `task-${Date.now().toString(36)}`;
     const criteria = criteriaInput.split('\n').map((c) => c.trim()).filter(Boolean);
-
-    const newTask: TaskDelegationPacket = {
-      id: newTaskId,
-      originAgentId: 'agent-exec-001',
-      targetAgentId: 'agent-arch-002',
+    const payload = {
+      client_task_id: clientTaskId,
       title: title.trim(),
       objective: objective.trim(),
       priority,
-      status: TaskStatus.IN_PROGRESS,
-      clearanceLevel: clearance,
-      inputPayload: { directive: title, timestamp: new Date().toISOString() },
-      verificationCriteria: criteria,
-      retryCount: 0,
-      maxRetries: 3,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      clearance,
+      verification_criteria: criteria,
+      timestamp: nowIso,
     };
 
-    addTask(newTask);
-    setTitle('');
-    setObjective('');
-    setIsSubmitting(false);
+    try {
+      const payloadHash = await computeSha256Hex(payload);
+      const sentLive =
+        executionMode === 'live'
+          ? sendCommand('TRIGGER_TASK', { payload })
+          : false;
+
+      const initialStatus =
+        executionMode === 'simulation'
+          ? TaskStatus.IN_PROGRESS
+          : sentLive
+            ? TaskStatus.IN_PROGRESS
+            : TaskStatus.PENDING;
+
+      const newTask: TaskDelegationPacket = {
+        id: clientTaskId,
+        originAgentId: 'agent-exec-001',
+        targetAgentId: 'agent-arch-002',
+        title: payload.title,
+        objective: payload.objective,
+        priority,
+        status: initialStatus,
+        clearanceLevel: clearance,
+        inputPayload: { ...payload, payloadHashSha256: payloadHash },
+        verificationCriteria: criteria,
+        retryCount: 0,
+        maxRetries: 3,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      addTask(newTask);
+      addAuditLog({
+        id: `audit-task-${Date.now()}`,
+        timestamp: nowIso,
+        operatorId: 'EXECUTIVE_CONSOLE_USER',
+        action: sentLive
+          ? 'TASK_DISPATCHED_WS_LIVE'
+          : executionMode === 'simulation'
+            ? 'TASK_DISPATCHED_SIMULATION'
+            : 'TASK_QUEUED_OFFLINE_LOCAL',
+        resourceId: clientTaskId,
+        clearanceUsed: clearance,
+        payloadHashSha256: payloadHash,
+        status: 'GRANTED',
+        metadata: { mode: executionMode, sent_live: sentLive },
+      });
+
+      if (executionMode === 'simulation') {
+        setDispatchNotice({
+          kind: 'success',
+          text: `Directive ${clientTaskId} started in explicit SIMULATION mode (SHA-256 sealed).`,
+        });
+        window.setTimeout(() => {
+          updateTaskStatus(clientTaskId, TaskStatus.COMPLETED, {
+            mode: 'simulation',
+            summary: 'Simulated LangGraph completion artifact generated locally.',
+          });
+        }, 1800);
+      } else if (sentLive) {
+        setDispatchNotice({
+          kind: 'success',
+          text: `Directive ${clientTaskId} dispatched over live WebSocket to VisionOS orchestrator.`,
+        });
+      } else {
+        setDispatchNotice({
+          kind: 'warning',
+          text: `Backend WebSocket is offline — ${clientTaskId} was persisted locally as PENDING (switch to SIM for simulated execution).`,
+        });
+      }
+
+      setTitle('');
+      setObjective('');
+    } catch (err) {
+      setDispatchNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Failed to hash or dispatch directive.',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const getPriorityBadge = (p: TaskPriority) => {
@@ -131,7 +210,7 @@ export const CommandDeck: React.FC = () => {
             <span className="text-2xl font-black font-mono text-white">{latestTelemetry.inFlightTokens}</span>
             <span className="text-xs text-amber-400 font-mono">TOK/SEC</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 font-mono">LiteLLM Hybrid Gateway</div>
+          <div className="mt-1 text-[11px] text-slate-500 font-mono">Hybrid Gemini / Ollama / Compat</div>
         </div>
 
         {/* KPI 3: P99 Latency */}
@@ -144,7 +223,7 @@ export const CommandDeck: React.FC = () => {
             <span className="text-2xl font-black font-mono text-white">118.4</span>
             <span className="text-xs text-emerald-400 font-mono">MS</span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-500 font-mono">SSE / Redis Streams</div>
+          <div className="mt-1 text-[11px] text-slate-500 font-mono">Live WebSocket Hub</div>
         </div>
 
         {/* KPI 4: Queued / In-Progress Tasks */}
@@ -164,17 +243,17 @@ export const CommandDeck: React.FC = () => {
         <div
           onClick={() => setActiveView('audit_ledger')}
           className={`p-4 rounded-xl border backdrop-blur-sm cursor-pointer transition-all ${
-            pendingApprovals.length > 0
+            pendingCount > 0
               ? 'bg-amber-950/20 border-amber-600/50 hover:border-amber-400'
               : 'bg-slate-900/50 border-slate-800'
           }`}
         >
           <div className="flex items-center justify-between text-slate-400 text-xs font-mono">
             <span>HITL GATEWAY</span>
-            <ShieldCheck className={`w-4 h-4 ${pendingApprovals.length > 0 ? 'text-amber-400 animate-pulse' : 'text-slate-500'}`} />
+            <ShieldCheck className={`w-4 h-4 ${pendingCount > 0 ? 'text-amber-400 animate-pulse' : 'text-slate-500'}`} />
           </div>
           <div className="mt-2 flex items-baseline space-x-2">
-            <span className="text-2xl font-black font-mono text-white">{pendingApprovals.length}</span>
+            <span className="text-2xl font-black font-mono text-white">{pendingCount}</span>
             <span className="text-xs text-amber-400 font-mono">PENDING</span>
           </div>
           <div className="mt-1 text-[11px] text-slate-500 font-mono">Sovereign Decision Gate</div>
@@ -196,7 +275,7 @@ export const CommandDeck: React.FC = () => {
               </p>
             </div>
             <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-              LANGGRAPH CORE
+              ORCHESTRATOR LIVE
             </span>
           </div>
 
@@ -276,9 +355,23 @@ export const CommandDeck: React.FC = () => {
               />
             </div>
 
+            {dispatchNotice && (
+              <div
+                className={`p-2.5 rounded-lg border text-[11px] font-mono ${
+                  dispatchNotice.kind === 'success'
+                    ? 'bg-emerald-950/30 border-emerald-700/60 text-emerald-300'
+                    : dispatchNotice.kind === 'warning'
+                      ? 'bg-amber-950/30 border-amber-700/60 text-amber-200'
+                      : 'bg-rose-950/30 border-rose-700/60 text-rose-200'
+                }`}
+              >
+                {dispatchNotice.text}
+              </div>
+            )}
+
             <div className="flex items-center justify-between pt-2">
               <span className="text-[11px] font-mono text-slate-500">
-                A2A Handshake: Automatic cryptographic validation enabled
+                Mode: <strong className={executionMode === 'simulation' ? 'text-amber-400' : 'text-emerald-400'}>{executionMode.toUpperCase()}</strong> • SHA-256 audit sealed
               </span>
               <button
                 type="submit"
@@ -300,7 +393,7 @@ export const CommandDeck: React.FC = () => {
                 <Cpu className="w-4 h-4 text-indigo-400" />
                 <span>Active Swarm Nodes</span>
               </h2>
-              <span className="text-[10px] font-mono text-slate-500">5 ACTIVE</span>
+              <span className="text-[10px] font-mono text-slate-500">{agents.length} ACTIVE</span>
             </div>
 
             <div className="space-y-3">
@@ -358,7 +451,7 @@ export const CommandDeck: React.FC = () => {
               <span>A2A Task Execution Pipeline & Lineage</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Strongly-typed Pydantic delegation packets with cryptographic verification audits.
+              Typed TypeScript task delegation packets with SHA-256 verification hashes.
             </p>
           </div>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-400">

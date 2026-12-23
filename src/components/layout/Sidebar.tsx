@@ -18,7 +18,11 @@ import {
   CircleDot,
   Eye,
 } from 'lucide-react';
-import { useVisionOSStore, ActiveView } from '../../store/visionosStore';
+import {
+  useVisionOSStore,
+  ActiveView,
+  selectPendingApprovalsCount,
+} from '../../store/visionosStore';
 import { AgentStatus } from '../../types/domain';
 
 interface NavItem {
@@ -29,7 +33,10 @@ interface NavItem {
 }
 
 export const Sidebar: React.FC = () => {
-  const { activeView, setActiveView, agents, pendingApprovals } = useVisionOSStore();
+  const activeView = useVisionOSStore((s) => s.activeView);
+  const setActiveView = useVisionOSStore((s) => s.setActiveView);
+  const agents = useVisionOSStore((s) => s.agents);
+  const pendingCount = useVisionOSStore(selectPendingApprovalsCount);
 
   const navItems: NavItem[] = [
     { id: 'command_deck', label: 'Command Deck', icon: LayoutDashboard },
@@ -40,7 +47,7 @@ export const Sidebar: React.FC = () => {
       id: 'audit_ledger',
       label: 'Audit & HITL',
       icon: ShieldCheck,
-      badge: pendingApprovals.length > 0 ? `${pendingApprovals.length}` : undefined,
+      badge: pendingCount > 0 ? `${pendingCount}` : undefined,
     },
     { id: 'system_health', label: 'Live Telemetry', icon: Activity },
     { id: 'spatial_vision', label: 'Spatial RLVision', icon: Eye, badge: 'AR/VR' },
@@ -92,7 +99,7 @@ export const Sidebar: React.FC = () => {
                   {item.badge && (
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
-                        item.id === 'audit_ledger' && pendingApprovals.length > 0
+                        item.id === 'audit_ledger' && pendingCount > 0
                           ? 'bg-amber-500 text-slate-950 animate-pulse'
                           : 'bg-slate-800 text-slate-300'
                       }`}
@@ -144,15 +151,15 @@ export const Sidebar: React.FC = () => {
       <div className="p-4 border-t border-slate-900 bg-slate-950/60 font-mono text-[10px] text-slate-500 space-y-1">
         <div className="flex items-center justify-between">
           <span>HOST RUNTIME:</span>
-          <span className="text-slate-400">FASTAPI + PYDANTIC 2</span>
+          <span className="text-slate-400">EXPRESS + TS + WS</span>
         </div>
         <div className="flex items-center justify-between">
           <span>GATEWAY:</span>
-          <span className="text-cyan-400">LITELLM HYBRID</span>
+          <span className="text-cyan-400">GEMINI / OLLAMA</span>
         </div>
         <div className="flex items-center justify-between text-[9px] text-slate-600 pt-1">
-          <span>SECURITY DOMAIN</span>
-          <span className="text-emerald-500 font-bold">ZERO-TRUST</span>
+          <span>PERSISTENCE</span>
+          <span className="text-emerald-500 font-bold">LOCAL + JSON SYNC</span>
         </div>
       </div>
     </aside>

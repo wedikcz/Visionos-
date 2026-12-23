@@ -371,7 +371,7 @@ export const CytoscapeGraphExplorer: React.FC = () => {
             </div>
 
             <div className="pt-3 border-t border-slate-800 text-[10px] text-slate-500 flex items-center justify-between">
-              <span>Neo4j Cypher Link</span>
+              <span>Cytoscape Live Graph</span>
               <span className="text-emerald-400">SYNCHRONIZED</span>
             </div>
           </div>

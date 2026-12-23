@@ -8,6 +8,7 @@
  */
 
 import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
 import {
   AgentNode,
   AgentRole,
@@ -32,6 +33,9 @@ export type ActiveView =
   | 'system_health'
   | 'spatial_vision';
 
+export type ExecutionMode = 'live' | 'simulation';
+export type ConnectionState = 'connecting' | 'connected' | 'offline';
+
 export interface SovereignApprovalRequest {
   id: string;
   taskId: string;
@@ -42,6 +46,8 @@ export interface SovereignApprovalRequest {
   requiredClearance: SecurityClearance;
   requestedAt: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  signatureSha256?: string;
+  decidedAt?: string;
 }
 
 interface VisionOSState {
@@ -49,9 +55,15 @@ interface VisionOSState {
   activeView: ActiveView;
   setActiveView: (view: ActiveView) => void;
 
+  // Dual Inference & Execution Mode
+  executionMode: ExecutionMode;
+  setExecutionMode: (mode: ExecutionMode) => void;
+
   // Real-Time Connection
   isStreamConnected: boolean;
+  connectionState: ConnectionState;
   setStreamConnected: (connected: boolean) => void;
+  setConnectionState: (state: ConnectionState) => void;
   lastHeartbeat: string;
   updateHeartbeat: () => void;
 
@@ -60,12 +72,16 @@ interface VisionOSState {
   selectedAgentId: string | null;
   setSelectedAgentId: (id: string | null) => void;
   updateAgentStatus: (agentId: string, status: AgentStatus, currentTaskId?: string) => void;
+  addAgent: (agent: AgentNode) => void;
+  updateAgent: (agentId: string, partial: Partial<AgentNode>) => void;
+  deleteAgent: (agentId: string) => void;
 
   // Autonomous Tasks
   tasks: TaskDelegationPacket[];
   activeTaskId: string | null;
   setActiveTaskId: (id: string | null) => void;
   addTask: (task: TaskDelegationPacket) => void;
+  reconcileTaskId: (clientTaskId: string, serverTaskId: string) => void;
   updateTaskStatus: (taskId: string, status: TaskStatus, outputResult?: Record<string, unknown>) => void;
 
   // Telemetry
@@ -76,7 +92,12 @@ interface VisionOSState {
   // Sovereign Approvals (HITL)
   pendingApprovals: SovereignApprovalRequest[];
   addApprovalRequest: (req: SovereignApprovalRequest) => void;
-  resolveApproval: (id: string, decision: 'APPROVED' | 'REJECTED') => void;
+  resolveApproval: (
+    id: string,
+    decision: 'APPROVED' | 'REJECTED',
+    signatureSha256?: string,
+    decidedAt?: string
+  ) => void;
 
   // Knowledge Graph Snapshot
   graphSnapshot: KnowledgeGraphSnapshot;
@@ -91,6 +112,12 @@ interface VisionOSState {
   updateSystemHealth: (partial: Partial<SystemHealthState>) => void;
 }
 
+export const selectPendingApprovals = (state: Pick<VisionOSState, 'pendingApprovals'>): SovereignApprovalRequest[] =>
+  state.pendingApprovals.filter((a) => a.status === 'PENDING');
+
+export const selectPendingApprovalsCount = (state: Pick<VisionOSState, 'pendingApprovals'>): number =>
+  state.pendingApprovals.reduce((count, a) => (a.status === 'PENDING' ? count + 1 : count), 0);
+
 // Initial Default Swarm Roster
 const INITIAL_AGENTS: AgentNode[] = [
   {
@@ -98,7 +125,7 @@ const INITIAL_AGENTS: AgentNode[] = [
     name: 'Executive Orchestrator',
     role: AgentRole.EXECUTIVE_ORCHESTRATOR,
     status: AgentStatus.PLANNING,
-    modelAssigned: 'gemini-2.5-pro',
+    modelAssigned: 'gemini-helium',
     provider: ModelProvider.GEMINI,
     temperature: 0.1,
     tokensProcessedTotal: 245800,
@@ -109,46 +136,46 @@ const INITIAL_AGENTS: AgentNode[] = [
     capabilities: [
       {
         name: 'strategic_planning',
-        description: 'Multi-agent DAG generation & task decomposition',
+        description: 'Live task dispatch & orchestration via Express + WebSocket hub',
         parametersSchema: {},
         requiresApproval: false,
         clearanceRequired: SecurityClearance.SOVEREIGN_TOP_SECRET,
       },
     ],
     createdAt: '2026-10-29T18:00:00Z',
-    updatedAt: '2026-10-29T20:10:00Z',
+    updatedAt: '2026-12-22T09:00:00Z',
   },
   {
     id: 'agent-arch-002',
     name: 'Chief Systems Architect',
     role: AgentRole.CHIEF_SYSTEMS_ARCHITECT,
     status: AgentStatus.EXECUTING,
-    modelAssigned: 'claude-3-7-sonnet',
-    provider: ModelProvider.ANTHROPIC,
+    modelAssigned: 'qwen/qwen2.5-vl-72b-instruct',
+    provider: ModelProvider.OPENAI_COMPAT,
     temperature: 0.2,
     tokensProcessedTotal: 512400,
     latencyP99Ms: 185.0,
     activeContextTokens: 32100,
-    maxContextWindow: 200000,
+    maxContextWindow: 131072,
     uptimeSeconds: 84320,
     capabilities: [
       {
         name: 'system_synthesis',
-        description: 'Topology design and architectural contract validation',
+        description: 'OpenAI-compatible VLM routing & schema contract design',
         parametersSchema: {},
         requiresApproval: false,
         clearanceRequired: SecurityClearance.RESTRICTED,
       },
     ],
     createdAt: '2026-10-29T18:00:00Z',
-    updatedAt: '2026-10-29T20:12:00Z',
+    updatedAt: '2026-12-22T09:00:00Z',
   },
   {
     id: 'agent-sec-003',
     name: 'Lead Security Officer',
     role: AgentRole.LEAD_SECURITY_OFFICER,
     status: AgentStatus.IDLE,
-    modelAssigned: 'gemini-2.5-flash',
+    modelAssigned: 'gemini-helium',
     provider: ModelProvider.GEMINI,
     temperature: 0.0,
     tokensProcessedTotal: 189200,
@@ -159,21 +186,21 @@ const INITIAL_AGENTS: AgentNode[] = [
     capabilities: [
       {
         name: 'zero_trust_guard',
-        description: 'Clearance verification and cryptographic SHA-256 validation',
+        description: 'Endpoint allowlist checks & canonical SHA-256 audit sealing',
         parametersSchema: {},
         requiresApproval: false,
         clearanceRequired: SecurityClearance.SOVEREIGN_TOP_SECRET,
       },
     ],
     createdAt: '2026-10-29T18:00:00Z',
-    updatedAt: '2026-10-29T20:10:00Z',
+    updatedAt: '2026-12-22T09:00:00Z',
   },
   {
     id: 'agent-data-004',
     name: 'Chief Data Architect',
     role: AgentRole.CHIEF_DATA_ARCHITECT,
     status: AgentStatus.IDLE,
-    modelAssigned: 'gemini-2.5-pro',
+    modelAssigned: 'gemini-embedding-2',
     provider: ModelProvider.GEMINI,
     temperature: 0.1,
     tokensProcessedTotal: 341000,
@@ -183,22 +210,22 @@ const INITIAL_AGENTS: AgentNode[] = [
     uptimeSeconds: 84320,
     capabilities: [
       {
-        name: 'pgvector_indexing',
-        description: '7-Tier memory indexing, HNSW cosine queries & Neo4j schemas',
+        name: 'semantic_memory_index',
+        description: '3072-dim Gemini embeddings, cosine ranking & JSON sync',
         parametersSchema: {},
         requiresApproval: false,
         clearanceRequired: SecurityClearance.CONFIDENTIAL,
       },
     ],
     createdAt: '2026-10-29T18:00:00Z',
-    updatedAt: '2026-10-29T20:11:00Z',
+    updatedAt: '2026-12-22T09:00:00Z',
   },
   {
     id: 'agent-devops-005',
-    name: 'DevOps Engineer',
+    name: 'Vision & Edge Engineer',
     role: AgentRole.DEVOPS_ENGINEER,
     status: AgentStatus.EXECUTING,
-    modelAssigned: 'deepseek-r1-ollama',
+    modelAssigned: 'qwen2.5vl:7b',
     provider: ModelProvider.OLLAMA_LOCAL,
     temperature: 0.2,
     tokensProcessedTotal: 672000,
@@ -208,15 +235,15 @@ const INITIAL_AGENTS: AgentNode[] = [
     uptimeSeconds: 84320,
     capabilities: [
       {
-        name: 'cluster_orchestration',
-        description: 'Docker Compose, Redis Streams & telemetry load balancing',
+        name: 'local_vlm_runtime',
+        description: 'Local Ollama proxy, PDF OCR pipeline & CameraX capture',
         parametersSchema: {},
         requiresApproval: true,
         clearanceRequired: SecurityClearance.RESTRICTED,
       },
     ],
     createdAt: '2026-10-29T18:00:00Z',
-    updatedAt: '2026-10-29T20:14:00Z',
+    updatedAt: '2026-12-22T09:00:00Z',
   },
 ];
 
@@ -275,146 +302,222 @@ const INITIAL_APPROVALS: SovereignApprovalRequest[] = [
   },
 ];
 
-export const useVisionOSStore = create<VisionOSState>((set) => ({
-  activeView: 'command_deck',
-  setActiveView: (view) => set({ activeView: view }),
-
-  isStreamConnected: true,
-  setStreamConnected: (connected) => set({ isStreamConnected: connected }),
-  lastHeartbeat: new Date().toISOString(),
-  updateHeartbeat: () => set({ lastHeartbeat: new Date().toISOString() }),
-
-  agents: INITIAL_AGENTS,
-  selectedAgentId: 'agent-exec-001',
-  setSelectedAgentId: (id) => set({ selectedAgentId: id }),
-  updateAgentStatus: (agentId, status, currentTaskId) =>
-    set((state) => ({
-      agents: state.agents.map((a) =>
-        a.id === agentId
-          ? { ...a, status, currentTaskId: currentTaskId ?? a.currentTaskId, updatedAt: new Date().toISOString() }
-          : a
-      ),
-    })),
-
-  tasks: INITIAL_TASKS,
-  activeTaskId: 'task-sec-401',
-  setActiveTaskId: (id) => set({ activeTaskId: id }),
-  addTask: (task) =>
-    set((state) => ({
-      tasks: [task, ...state.tasks],
-    })),
-  updateTaskStatus: (taskId, status, outputResult) =>
-    set((state) => ({
-      tasks: state.tasks.map((t) =>
-        t.id === taskId
-          ? { ...t, status, outputResult: outputResult ?? t.outputResult, updatedAt: new Date().toISOString() }
-          : t
-      ),
-    })),
-
-  latestTelemetry: {
-    timestamp: new Date().toISOString(),
-    agentId: 'agent-exec-001',
-    cpuPercent: 18.4,
-    memoryMb: 612.0,
-    activeThreads: 5,
-    inFlightTokens: 420,
-    queueDepth: 1,
-    errorRate: 0.0,
-  },
-  telemetryHistory: [
-    { timestamp: '20:10:00', agentId: 'cluster', cpuPercent: 12.0, memoryMb: 580, activeThreads: 4, inFlightTokens: 210, queueDepth: 0, errorRate: 0 },
-    { timestamp: '20:11:00', agentId: 'cluster', cpuPercent: 16.5, memoryMb: 595, activeThreads: 5, inFlightTokens: 380, queueDepth: 1, errorRate: 0 },
-    { timestamp: '20:12:00', agentId: 'cluster', cpuPercent: 22.1, memoryMb: 620, activeThreads: 6, inFlightTokens: 540, queueDepth: 2, errorRate: 0.01 },
-    { timestamp: '20:13:00', agentId: 'cluster', cpuPercent: 18.4, memoryMb: 612, activeThreads: 5, inFlightTokens: 420, queueDepth: 1, errorRate: 0 },
-  ],
-  pushTelemetryPoint: (point) =>
-    set((state) => ({
-      latestTelemetry: point,
-      telemetryHistory: [...state.telemetryHistory.slice(-19), point],
-    })),
-
-  pendingApprovals: INITIAL_APPROVALS,
-  addApprovalRequest: (req) =>
-    set((state) => ({
-      pendingApprovals: [req, ...state.pendingApprovals],
-    })),
-  resolveApproval: (id, decision) =>
-    set((state) => ({
-      pendingApprovals: state.pendingApprovals.map((a) =>
-        a.id === id ? { ...a, status: decision } : a
-      ),
-    })),
-
-  graphSnapshot: {
-    nodes: [
-      { id: 'agent-exec-001', label: 'Executive Orchestrator', category: 'AGENT', properties: { role: 'EXECUTIVE_ORCHESTRATOR' } },
-      { id: 'agent-arch-002', label: 'Chief Systems Architect', category: 'AGENT', properties: { role: 'CHIEF_SYSTEMS_ARCHITECT' } },
-      { id: 'agent-sec-003', label: 'Lead Security Officer', category: 'AGENT', properties: { role: 'LEAD_SECURITY_OFFICER' } },
-      { id: 'agent-data-004', label: 'Chief Data Architect', category: 'AGENT', properties: { role: 'CHIEF_DATA_ARCHITECT' } },
-      { id: 'agent-devops-005', label: 'DevOps Engineer', category: 'AGENT', properties: { role: 'DEVOPS_ENGINEER' } },
-      { id: 'task-sec-401', label: 'Zero-Trust Audit', category: 'TASK', properties: { priority: 'CRITICAL', status: 'IN_PROGRESS' } },
-      { id: 'task-data-402', label: 'HNSW Re-index', category: 'TASK', properties: { priority: 'HIGH', status: 'COMPLETED' } },
-      { id: 'sop-failover', label: 'SOP-SYS-FAILOVER', category: 'CONCEPT', properties: { version: 1 } },
-    ],
-    edges: [
-      { id: 'e1', source: 'agent-exec-001', target: 'agent-arch-002', relationship: 'SUPERVISES', weight: 1.0 },
-      { id: 'e2', source: 'agent-exec-001', target: 'agent-sec-003', relationship: 'SUPERVISES', weight: 1.0 },
-      { id: 'e3', source: 'agent-exec-001', target: 'agent-data-004', relationship: 'SUPERVISES', weight: 1.0 },
-      { id: 'e4', source: 'agent-arch-002', target: 'agent-devops-005', relationship: 'SUPERVISES', weight: 0.8 },
-      { id: 'e5', source: 'agent-exec-001', target: 'task-sec-401', relationship: 'DELEGATES_TO', weight: 1.0 },
-      { id: 'e6', source: 'task-sec-401', target: 'agent-sec-003', relationship: 'SUPERVISES', weight: 1.0 },
-      { id: 'e7', source: 'agent-exec-001', target: 'task-data-402', relationship: 'DELEGATES_TO', weight: 1.0 },
-      { id: 'e8', source: 'task-data-402', target: 'agent-data-004', relationship: 'SUPERVISES', weight: 1.0 },
-      { id: 'e9', source: 'agent-devops-005', target: 'sop-failover', relationship: 'REFERENCES', weight: 0.9 },
-    ],
-    timestamp: '2026-10-29T20:15:00Z',
-  },
-  setGraphSnapshot: (snapshot) => set({ graphSnapshot: snapshot }),
-
-  auditLogs: [
-    {
-      id: 'audit-001',
-      timestamp: '2026-10-29T20:00:15Z',
-      operatorId: 'agent-sec-003',
-      action: 'CLEARANCE_VERIFY_PASS',
-      resourceId: 'tools_registry:semantic_vector_search',
-      clearanceUsed: SecurityClearance.INTERNAL,
-      payloadHashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      status: 'GRANTED',
-      metadata: { latency_ms: 1.2 },
+const createSafeStorage = () => {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage;
+  }
+  const memoryStorage = new Map<string, string>();
+  return {
+    getItem: (name: string) => memoryStorage.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      memoryStorage.set(name, value);
     },
-    {
-      id: 'audit-002',
-      timestamp: '2026-10-29T20:05:22Z',
-      operatorId: 'agent-exec-001',
-      action: 'HITL_APPROVAL_DISPATCH',
-      resourceId: 'approval:appr-sovereign-091',
-      clearanceUsed: SecurityClearance.SOVEREIGN_TOP_SECRET,
-      payloadHashSha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-      status: 'GRANTED',
-      metadata: { target_subsystem: 'gateway' },
+    removeItem: (name: string) => {
+      memoryStorage.delete(name);
     },
-  ],
-  addAuditLog: (entry) =>
-    set((state) => ({
-      auditLogs: [entry, ...state.auditLogs],
-    })),
+  };
+};
 
-  systemHealth: {
-    version: '2.0.0-sovereign',
-    environment: 'production',
-    uptimeSeconds: 84320,
-    gatewayStatus: 'ONLINE',
-    postgresStatus: 'CONNECTED',
-    neo4jStatus: 'CONNECTED',
-    redisStatus: 'CONNECTED',
-    activeAgentsCount: 5,
-    tasksQueuedCount: 2,
-    totalTokensBurned: 1960400,
-  },
-  updateSystemHealth: (partial) =>
-    set((state) => ({
-      systemHealth: { ...state.systemHealth, ...partial },
-    })),
-}));
+export const useVisionOSStore = create<VisionOSState>()(
+  persist(
+    (set) => ({
+      activeView: 'command_deck',
+      setActiveView: (view) => set({ activeView: view }),
+
+      executionMode: 'live',
+      setExecutionMode: (mode) => set({ executionMode: mode }),
+
+      isStreamConnected: false,
+      connectionState: 'connecting',
+      setStreamConnected: (connected) =>
+        set({
+          isStreamConnected: connected,
+          connectionState: connected ? 'connected' : 'offline',
+        }),
+      setConnectionState: (connectionState) =>
+        set({
+          connectionState,
+          isStreamConnected: connectionState === 'connected',
+        }),
+      lastHeartbeat: new Date().toISOString(),
+      updateHeartbeat: () => set({ lastHeartbeat: new Date().toISOString() }),
+
+      agents: INITIAL_AGENTS,
+      selectedAgentId: 'agent-exec-001',
+      setSelectedAgentId: (id) => set({ selectedAgentId: id }),
+      updateAgentStatus: (agentId, status, currentTaskId) =>
+        set((state) => ({
+          agents: state.agents.map((a) =>
+            a.id === agentId
+              ? { ...a, status, currentTaskId: currentTaskId ?? a.currentTaskId, updatedAt: new Date().toISOString() }
+              : a
+          ),
+        })),
+      addAgent: (agent) =>
+        set((state) => ({
+          agents: [...state.agents.filter((a) => a.id !== agent.id), agent],
+        })),
+      updateAgent: (agentId, partial) =>
+        set((state) => ({
+          agents: state.agents.map((a) =>
+            a.id === agentId ? { ...a, ...partial, updatedAt: new Date().toISOString() } : a
+          ),
+        })),
+      deleteAgent: (agentId) =>
+        set((state) => ({
+          agents: state.agents.filter((a) => a.id !== agentId),
+          selectedAgentId: state.selectedAgentId === agentId ? null : state.selectedAgentId,
+        })),
+
+      tasks: INITIAL_TASKS,
+      activeTaskId: 'task-sec-401',
+      setActiveTaskId: (id) => set({ activeTaskId: id }),
+      addTask: (task) =>
+        set((state) => ({
+          tasks: [task, ...state.tasks.filter((existing) => existing.id !== task.id)],
+        })),
+      reconcileTaskId: (clientTaskId, serverTaskId) =>
+        set((state) => ({
+          activeTaskId: state.activeTaskId === clientTaskId ? serverTaskId : state.activeTaskId,
+          tasks: state.tasks.map((t) =>
+            t.id === clientTaskId
+              ? { ...t, id: serverTaskId, updatedAt: new Date().toISOString() }
+              : t
+          ),
+        })),
+      updateTaskStatus: (taskId, status, outputResult) =>
+        set((state) => ({
+          tasks: state.tasks.map((t) =>
+            t.id === taskId
+              ? { ...t, status, outputResult: outputResult ?? t.outputResult, updatedAt: new Date().toISOString() }
+              : t
+          ),
+        })),
+
+      latestTelemetry: {
+        timestamp: new Date().toISOString(),
+        agentId: 'agent-exec-001',
+        cpuPercent: 18.4,
+        memoryMb: 612.0,
+        activeThreads: 5,
+        inFlightTokens: 420,
+        queueDepth: 1,
+        errorRate: 0.0,
+      },
+      telemetryHistory: [
+        { timestamp: '20:10:00', agentId: 'cluster', cpuPercent: 12.0, memoryMb: 580, activeThreads: 4, inFlightTokens: 210, queueDepth: 0, errorRate: 0 },
+        { timestamp: '20:11:00', agentId: 'cluster', cpuPercent: 16.5, memoryMb: 595, activeThreads: 5, inFlightTokens: 380, queueDepth: 1, errorRate: 0 },
+        { timestamp: '20:12:00', agentId: 'cluster', cpuPercent: 22.1, memoryMb: 620, activeThreads: 6, inFlightTokens: 540, queueDepth: 2, errorRate: 0.01 },
+        { timestamp: '20:13:00', agentId: 'cluster', cpuPercent: 18.4, memoryMb: 612, activeThreads: 5, inFlightTokens: 420, queueDepth: 1, errorRate: 0 },
+      ],
+      pushTelemetryPoint: (point) =>
+        set((state) => ({
+          latestTelemetry: point,
+          telemetryHistory: [...state.telemetryHistory.slice(-19), point],
+        })),
+
+      pendingApprovals: INITIAL_APPROVALS,
+      addApprovalRequest: (req) =>
+        set((state) => ({
+          pendingApprovals: [req, ...state.pendingApprovals.filter((existing) => existing.id !== req.id)],
+        })),
+      resolveApproval: (id, decision, signatureSha256, decidedAt) =>
+        set((state) => ({
+          pendingApprovals: state.pendingApprovals.map((a) =>
+            a.id === id
+              ? {
+                  ...a,
+                  status: decision,
+                  signatureSha256: signatureSha256 ?? a.signatureSha256,
+                  decidedAt: decidedAt ?? new Date().toISOString(),
+                }
+              : a
+          ),
+        })),
+
+      graphSnapshot: {
+        nodes: [
+          { id: 'agent-exec-001', label: 'Executive Orchestrator', category: 'AGENT', properties: { role: 'EXECUTIVE_ORCHESTRATOR' } },
+          { id: 'agent-arch-002', label: 'Chief Systems Architect', category: 'AGENT', properties: { role: 'CHIEF_SYSTEMS_ARCHITECT' } },
+          { id: 'agent-sec-003', label: 'Lead Security Officer', category: 'AGENT', properties: { role: 'LEAD_SECURITY_OFFICER' } },
+          { id: 'agent-data-004', label: 'Chief Data Architect', category: 'AGENT', properties: { role: 'CHIEF_DATA_ARCHITECT' } },
+          { id: 'agent-devops-005', label: 'DevOps Engineer', category: 'AGENT', properties: { role: 'DEVOPS_ENGINEER' } },
+          { id: 'task-sec-401', label: 'Zero-Trust Audit', category: 'TASK', properties: { priority: 'CRITICAL', status: 'IN_PROGRESS' } },
+          { id: 'task-data-402', label: 'HNSW Re-index', category: 'TASK', properties: { priority: 'HIGH', status: 'COMPLETED' } },
+          { id: 'sop-failover', label: 'SOP-SYS-FAILOVER', category: 'CONCEPT', properties: { version: 1 } },
+        ],
+        edges: [
+          { id: 'e1', source: 'agent-exec-001', target: 'agent-arch-002', relationship: 'SUPERVISES', weight: 1.0 },
+          { id: 'e2', source: 'agent-exec-001', target: 'agent-sec-003', relationship: 'SUPERVISES', weight: 1.0 },
+          { id: 'e3', source: 'agent-exec-001', target: 'agent-data-004', relationship: 'SUPERVISES', weight: 1.0 },
+          { id: 'e4', source: 'agent-arch-002', target: 'agent-devops-005', relationship: 'SUPERVISES', weight: 0.8 },
+          { id: 'e5', source: 'agent-exec-001', target: 'task-sec-401', relationship: 'DELEGATES_TO', weight: 1.0 },
+          { id: 'e6', source: 'task-sec-401', target: 'agent-sec-003', relationship: 'SUPERVISES', weight: 1.0 },
+          { id: 'e7', source: 'agent-exec-001', target: 'task-data-402', relationship: 'DELEGATES_TO', weight: 1.0 },
+          { id: 'e8', source: 'task-data-402', target: 'agent-data-004', relationship: 'SUPERVISES', weight: 1.0 },
+          { id: 'e9', source: 'agent-devops-005', target: 'sop-failover', relationship: 'REFERENCES', weight: 0.9 },
+        ],
+        timestamp: '2026-10-29T20:15:00Z',
+      },
+      setGraphSnapshot: (snapshot) => set({ graphSnapshot: snapshot }),
+
+      auditLogs: [
+        {
+          id: 'audit-001',
+          timestamp: '2026-10-29T20:00:15Z',
+          operatorId: 'agent-sec-003',
+          action: 'CLEARANCE_VERIFY_PASS',
+          resourceId: 'tools_registry:semantic_vector_search',
+          clearanceUsed: SecurityClearance.INTERNAL,
+          payloadHashSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+          status: 'GRANTED',
+          metadata: { latency_ms: 1.2 },
+        },
+        {
+          id: 'audit-002',
+          timestamp: '2026-10-29T20:05:22Z',
+          operatorId: 'agent-exec-001',
+          action: 'HITL_APPROVAL_DISPATCH',
+          resourceId: 'approval:appr-sovereign-091',
+          clearanceUsed: SecurityClearance.SOVEREIGN_TOP_SECRET,
+          payloadHashSha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+          status: 'GRANTED',
+          metadata: { target_subsystem: 'gateway' },
+        },
+      ],
+      addAuditLog: (entry) =>
+        set((state) => ({
+          auditLogs: [entry, ...state.auditLogs.filter((existing) => existing.id !== entry.id)],
+        })),
+
+      systemHealth: {
+        version: '2.0.0-sovereign',
+        environment: 'production',
+        uptimeSeconds: 84320,
+        gatewayStatus: 'ONLINE',
+        postgresStatus: 'CONNECTED',
+        neo4jStatus: 'CONNECTED',
+        redisStatus: 'CONNECTED',
+        activeAgentsCount: 5,
+        tasksQueuedCount: 2,
+        totalTokensBurned: 1960400,
+      },
+      updateSystemHealth: (partial) =>
+        set((state) => ({
+          systemHealth: { ...state.systemHealth, ...partial },
+        })),
+    }),
+    {
+      name: 'visionos-prime-state-v1',
+      storage: createJSONStorage(createSafeStorage),
+      partialize: (state) => ({
+        agents: state.agents,
+        tasks: state.tasks,
+        auditLogs: state.auditLogs,
+        pendingApprovals: state.pendingApprovals,
+        executionMode: state.executionMode,
+        activeView: state.activeView,
+      }),
+    }
+  )
+);

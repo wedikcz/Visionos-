@@ -183,7 +183,7 @@ export const LiveTelemetryConsole: React.FC = () => {
         <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800">
           <span className="text-[10px] text-slate-500 uppercase block mb-1">Current Token Burn</span>
           <div className="text-2xl font-black text-amber-400">{latestTelemetry.inFlightTokens} <span className="text-xs text-slate-400">t/s</span></div>
-          <span className="text-[10px] text-slate-400">LiteLLM Hybrid Gateway</span>
+          <span className="text-[10px] text-slate-400">Gemini / Ollama / OpenAI-Compat</span>
         </div>
       </div>
 
@@ -247,7 +247,7 @@ export const LiveTelemetryConsole: React.FC = () => {
         <div className="px-4 py-2 bg-slate-900/60 border-t border-slate-800 text-[11px] text-slate-500 flex items-center justify-between">
           <div className="flex items-center space-x-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>STREAMING (Redis Streams Consumer grp_telemetry_aggregator active)</span>
+            <span>STREAMING (Live Express WebSocket Hub active)</span>
           </div>
           <span>Buffer: {logs.length} / 50 records</span>
         </div>

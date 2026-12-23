@@ -29,6 +29,7 @@ from backend.app.db.connections import (
     postgres_session_factory,
 )
 from backend.app.domain.models import (
+    GraphRelationType,
     MemoryTier,
     MemoryRecord,
     TelemetryMetricPoint,
@@ -320,11 +321,18 @@ class CognitiveMemoryEngine:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Creates or updates a topological graph relationship in Neo4j."""
+        try:
+            validated_rel = GraphRelationType(relationship).value
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid relationship type '{relationship}'. Must be one of {[r.value for r in GraphRelationType]}."
+            ) from exc
+
         driver = get_neo4j_driver()
         query = f"""
         MATCH (s {{id: $sourceId}})
         MATCH (t {{id: $targetId}})
-        MERGE (s)-[r:{relationship}]->(t)
+        MERGE (s)-[r:{validated_rel}]->(t)
         ON CREATE SET r.weight = $weight, r.metadata = $metadata, r.created_at = datetime()
         ON MATCH SET r.weight = $weight, r.updated_at = datetime()
         """
@@ -386,16 +394,17 @@ class CognitiveMemoryEngine:
     # =====================================================================
     async def generate_cold_archive_manifest(self, days_threshold: int = 90) -> Dict[str, Any]:
         """Gathers mature records for immutable cold storage sealing."""
+        safe_days = max(0, int(days_threshold))
         query = text("""
             SELECT id, tier, content, metadata, created_at
             FROM memory_records
-            WHERE created_at < NOW() - INTERVAL ':days days'
+            WHERE created_at < NOW() - make_interval(days => :days)
             LIMIT 5000;
         """)
 
         records = []
         async with postgres_session_factory() as session:
-            res = await session.execute(query, {"days": days_threshold})
+            res = await session.execute(query, {"days": safe_days})
             for row in res.fetchall():
                 records.append({
                     "id": str(row.id),

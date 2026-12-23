@@ -12,6 +12,7 @@ import json
 from typing import Any, Dict, List, Optional, Union
 from uuid import UUID, uuid4
 from pydantic import BaseModel, Field, field_validator, ConfigDict
+from backend.app.core.config import settings
 from backend.app.domain.models import SecurityClearance, TaskPriority, TaskStatus
 
 
@@ -148,16 +149,17 @@ class A2AEnvelope(BaseModel):
         payload: Union[A2ABasePayload, Dict[str, Any]],
         clearance: SecurityClearance = SecurityClearance.INTERNAL,
         correlation_id: Optional[UUID] = None,
-        secret_salt: str = "visionos-a2a-salt-2026",
+        secret_salt: Optional[str] = None,
     ) -> A2AEnvelope:
         """Factory creating a cryptographically signed A2A envelope."""
+        salt = secret_salt if secret_salt is not None else settings.A2A_SECRET_SALT
         payload_dict = payload.model_dump() if isinstance(payload, BaseModel) else payload
         corr_id = correlation_id or uuid4()
         timestamp = datetime.now(timezone.utc)
         env_id = uuid4()
 
-        # Compute deterministic HMAC-style SHA-256 signature
-        raw_to_sign = f"{env_id}:{origin_agent_id}:{target_agent_id}:{message_type.value}:{corr_id}:{json.dumps(payload_dict, sort_keys=True)}:{secret_salt}"
+        # Compute deterministic SHA-256 signature
+        raw_to_sign = f"{env_id}:{origin_agent_id}:{target_agent_id}:{message_type.value}:{corr_id}:{json.dumps(payload_dict, sort_keys=True)}:{salt}"
         signature = hashlib.sha256(raw_to_sign.encode("utf-8")).hexdigest()
 
         return cls(
@@ -172,8 +174,9 @@ class A2AEnvelope(BaseModel):
             payload=payload_dict,
         )
 
-    def verify_signature(self, secret_salt: str = "visionos-a2a-salt-2026") -> bool:
+    def verify_signature(self, secret_salt: Optional[str] = None) -> bool:
         """Validates that the envelope has not been tampered with."""
-        raw_to_sign = f"{self.id}:{self.origin_agent_id}:{self.target_agent_id}:{self.message_type}:{self.correlation_id}:{json.dumps(self.payload, sort_keys=True)}:{secret_salt}"
+        salt = secret_salt if secret_salt is not None else settings.A2A_SECRET_SALT
+        raw_to_sign = f"{self.id}:{self.origin_agent_id}:{self.target_agent_id}:{self.message_type}:{self.correlation_id}:{json.dumps(self.payload, sort_keys=True)}:{salt}"
         expected = hashlib.sha256(raw_to_sign.encode("utf-8")).hexdigest()
         return expected == self.signature_sha256

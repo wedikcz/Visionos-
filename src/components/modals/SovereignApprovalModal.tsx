@@ -1,17 +1,26 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * 
+ *
  * VisionOS Prime - Sovereign Human-in-the-Loop Approval Modal
- * High-consequence gate for authorization of high-clearance actions.
+ * Signs authorization payloads with real Web Crypto SHA-256 and dispatches over WebSocket in live mode.
  */
 
-import React from 'react';
-import { ShieldAlert, Check, X, AlertTriangle, Key } from 'lucide-react';
+import React, { useState } from 'react';
+import { ShieldAlert, Check, X, Key, AlertTriangle } from 'lucide-react';
 import { useVisionOSStore, SovereignApprovalRequest } from '../../store/visionosStore';
+import { useRealtime } from '../../context/RealtimeContext';
+import { computeSha256Hex } from '../../utils/crypto';
 
 export const SovereignApprovalModal: React.FC = () => {
-  const { pendingApprovals, resolveApproval, addAuditLog } = useVisionOSStore();
+  const pendingApprovals = useVisionOSStore((s) => s.pendingApprovals);
+  const executionMode = useVisionOSStore((s) => s.executionMode);
+  const resolveApproval = useVisionOSStore((s) => s.resolveApproval);
+  const addAuditLog = useVisionOSStore((s) => s.addAuditLog);
+  const { sendCommand } = useRealtime();
+
+  const [isSigning, setIsSigning] = useState(false);
+  const [signingError, setSigningError] = useState<string | null>(null);
 
   const currentApproval: SovereignApprovalRequest | undefined = pendingApprovals.find(
     (a) => a.status === 'PENDING'
@@ -19,24 +28,54 @@ export const SovereignApprovalModal: React.FC = () => {
 
   if (!currentApproval) return null;
 
-  const handleDecision = (decision: 'APPROVED' | 'REJECTED') => {
-    resolveApproval(currentApproval.id, decision);
+  const handleDecision = async (decision: 'APPROVED' | 'REJECTED') => {
+    setIsSigning(true);
+    setSigningError(null);
+    const decidedAt = new Date().toISOString();
 
-    // Record cryptographic audit entry
-    addAuditLog({
-      id: `audit-${Date.now().toString().slice(-4)}`,
-      timestamp: new Date().toISOString(),
-      operatorId: 'EXECUTIVE_CONSOLE_USER',
-      action: `SOVEREIGN_HITL_${decision}`,
-      resourceId: currentApproval.taskId,
-      clearanceUsed: currentApproval.requiredClearance,
-      payloadHashSha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-      status: decision === 'APPROVED' ? 'GRANTED' : 'DENIED',
-      metadata: {
+    try {
+      const signatureSha256 = await computeSha256Hex({
         approval_id: currentApproval.id,
+        task_id: currentApproval.taskId,
         action_type: currentApproval.actionType,
-      },
-    });
+        payload: currentApproval.payload,
+        decision,
+        decided_at: decidedAt,
+      });
+
+      const dispatchedOverWs =
+        executionMode === 'live'
+          ? sendCommand('APPROVE_SOVEREIGN', {
+              approval_id: currentApproval.id,
+              decision,
+              signature_sha256: signatureSha256,
+              decided_at: decidedAt,
+            })
+          : false;
+
+      resolveApproval(currentApproval.id, decision, signatureSha256, decidedAt);
+
+      addAuditLog({
+        id: `audit-hitl-${Date.now()}`,
+        timestamp: decidedAt,
+        operatorId: 'EXECUTIVE_CONSOLE_USER',
+        action: `SOVEREIGN_HITL_${decision}`,
+        resourceId: currentApproval.taskId,
+        clearanceUsed: currentApproval.requiredClearance,
+        payloadHashSha256: signatureSha256,
+        status: decision === 'APPROVED' ? 'GRANTED' : 'DENIED',
+        metadata: {
+          approval_id: currentApproval.id,
+          action_type: currentApproval.actionType,
+          mode: executionMode,
+          dispatched_over_ws: dispatchedOverWs,
+        },
+      });
+    } catch (err) {
+      setSigningError(err instanceof Error ? err.message : 'SHA-256 signing failed.');
+    } finally {
+      setIsSigning(false);
+    }
   };
 
   return (
@@ -85,29 +124,40 @@ export const SovereignApprovalModal: React.FC = () => {
               {JSON.stringify(currentApproval.payload, null, 2)}
             </pre>
           </div>
+
+          {signingError && (
+            <div className="p-3 rounded-lg bg-rose-950/40 border border-rose-700/60 text-rose-200 flex items-start space-x-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{signingError}</span>
+            </div>
+          )}
         </div>
 
         {/* Actions */}
-        <div className="p-4 bg-slate-950/80 border-t border-slate-800 flex items-center justify-between">
-          <div className="flex items-center space-x-1.5 text-[11px] text-slate-500">
-            <Key className="w-3.5 h-3.5 text-slate-400" />
-            <span>Cryptographic signature will be sealed</span>
+        <div className="p-4 bg-slate-950/80 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center space-x-1.5 text-[11px] text-slate-500 whitespace-nowrap">
+            <Key className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span>SHA-256 signature sealed</span>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center justify-end space-x-2.5 shrink-0 whitespace-nowrap">
             <button
+              type="button"
+              disabled={isSigning}
               onClick={() => handleDecision('REJECTED')}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-mono font-bold flex items-center space-x-1.5 transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-300 text-xs font-mono font-bold flex items-center space-x-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <X className="w-3.5 h-3.5" />
-              <span>DENY ACTION</span>
+              <span>{isSigning ? 'SIGNING...' : 'DENY ACTION'}</span>
             </button>
             <button
+              type="button"
+              disabled={isSigning}
               onClick={() => handleDecision('APPROVED')}
-              className="px-5 py-2 rounded-lg bg-gradient-to-r from-amber-600 to-emerald-600 hover:from-amber-500 hover:to-emerald-500 text-white text-xs font-mono font-bold shadow-lg shadow-amber-500/20 flex items-center space-x-1.5 transition-all cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-gradient-to-r from-amber-600 to-emerald-600 hover:from-amber-500 hover:to-emerald-500 text-white text-xs font-mono font-bold shadow-lg shadow-amber-500/20 flex items-center space-x-1.5 transition-all cursor-pointer disabled:opacity-50"
             >
               <Check className="w-4 h-4" />
-              <span>AUTHORIZE SOVEREIGN DECISION</span>
+              <span>{isSigning ? 'SIGNING...' : 'AUTHORIZE DECISION'}</span>
             </button>
           </div>
         </div>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * VisionOS Prime - Core Domain Models (TypeScript / React 19)
- * Fully aligned with Pydantic v2 backend schemas.
+ * Aligned with Express + TypeScript backend schemas.
  */
 
 export enum AgentRole {
@@ -46,19 +46,20 @@ export enum TaskStatus {
 }
 
 export enum MemoryTier {
-  TIER_1_WORKING = 'TIER_1_WORKING', // Redis Fast Key-Value & volatile state
-  TIER_2_SENSORY_TELEMETRY = 'TIER_2_SENSORY_TELEMETRY', // Redis Streams & real-time events
-  TIER_3_EPISODIC = 'TIER_3_EPISODIC', // Postgres conversation & execution logs
-  TIER_4_SEMANTIC_VECTOR = 'TIER_4_SEMANTIC_VECTOR', // pgvector vector embeddings (768/1536 dim)
-  TIER_5_PROCEDURAL = 'TIER_5_PROCEDURAL', // Standard Operating Procedures (SOPs) & workflows
-  TIER_6_RELATIONAL_GRAPH = 'TIER_6_RELATIONAL_GRAPH', // Neo4j Knowledge Graph nodes & edges
-  TIER_7_LONG_TERM_COLD = 'TIER_7_LONG_TERM_COLD', // S3 / Blob object store & archival state
+  TIER_1_WORKING = 'TIER_1_WORKING', // Active session state & scratchpad buffers
+  TIER_2_SENSORY_TELEMETRY = 'TIER_2_SENSORY_TELEMETRY', // Live WebSocket stream & process metrics
+  TIER_3_EPISODIC = 'TIER_3_EPISODIC', // Persisted VLM conversations & task execution logs
+  TIER_4_SEMANTIC_VECTOR = 'TIER_4_SEMANTIC_VECTOR', // gemini-embedding-2 (3072-dim) cosine search
+  TIER_5_PROCEDURAL = 'TIER_5_PROCEDURAL', // JSON Schema contracts & extraction presets
+  TIER_6_RELATIONAL_GRAPH = 'TIER_6_RELATIONAL_GRAPH', // Cytoscape swarm & task dependency graph
+  TIER_7_LONG_TERM_COLD = 'TIER_7_LONG_TERM_COLD', // SHA-256 audit ledger & JSON export bundles
 }
 
 export enum ModelProvider {
   GEMINI = 'GEMINI',
   ANTHROPIC = 'ANTHROPIC',
   OPENAI = 'OPENAI',
+  OPENAI_COMPAT = 'OPENAI_COMPAT',
   OLLAMA_LOCAL = 'OLLAMA_LOCAL',
   VLLM_LOCAL = 'VLLM_LOCAL',
 }

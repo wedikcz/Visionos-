@@ -30,9 +30,10 @@ class Settings(BaseSettings):
     ALLOWED_ORIGINS: List[str] = [
         "http://localhost:3000",
         "http://localhost:8000",
+        "http://127.0.0.1:3000",
         "https://localhost:3000",
-        "*"
     ]
+    A2A_SECRET_SALT: str = Field(default="change-me-in-env-a2a-salt")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 Hours
 

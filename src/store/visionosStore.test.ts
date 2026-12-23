@@ -1,22 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { useVisionOSStore } from './visionosStore';
+import {
+  useVisionOSStore,
+  selectPendingApprovalsCount,
+  selectPendingApprovals,
+} from './visionosStore';
 import { TaskPriority, TaskStatus, SecurityClearance } from '../types/domain';
 
-test('VisionOS store initializes with valid default agents', () => {
+test('VisionOS store initializes with valid default agents and live mode', () => {
   const state = useVisionOSStore.getState();
   assert.ok(state.agents.length >= 5);
   const execAgent = state.agents.find((a) => a.role === 'EXECUTIVE_ORCHESTRATOR');
   assert.ok(execAgent);
-  assert.equal(execAgent.modelAssigned, 'gemini-2.5-pro');
+  assert.equal(execAgent.modelAssigned, 'gemini-helium');
+  assert.equal(state.executionMode, 'live');
 });
 
-test('VisionOS store allows adding and updating tasks', () => {
+test('VisionOS store allows adding, reconciling, and updating tasks', () => {
   const store = useVisionOSStore.getState();
-  const testTaskId = 'task-test-999';
+  const clientTaskId = 'task-client-999';
+  const serverTaskId = 'task-server-999';
 
   store.addTask({
-    id: testTaskId,
+    id: clientTaskId,
     originAgentId: 'agent-exec-001',
     targetAgentId: 'agent-sec-003',
     title: 'Test Sovereign Security Probe',
@@ -31,26 +37,30 @@ test('VisionOS store allows adding and updating tasks', () => {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   });
+  store.setActiveTaskId(clientTaskId);
 
-  const updatedState = useVisionOSStore.getState();
-  const addedTask = updatedState.tasks.find((t) => t.id === testTaskId);
-  assert.ok(addedTask);
-  assert.equal(addedTask.status, TaskStatus.PENDING);
+  store.reconcileTaskId(clientTaskId, serverTaskId);
+  const reconciledState = useVisionOSStore.getState();
+  assert.equal(reconciledState.activeTaskId, serverTaskId);
+  assert.equal(reconciledState.tasks.find((t) => t.id === clientTaskId), undefined);
+  assert.ok(reconciledState.tasks.find((t) => t.id === serverTaskId));
 
-  // Update status
-  useVisionOSStore.getState().updateTaskStatus(testTaskId, TaskStatus.COMPLETED);
-  const finalState = useVisionOSStore.getState();
-  const completedTask = finalState.tasks.find((t) => t.id === testTaskId);
+  reconciledState.updateTaskStatus(serverTaskId, TaskStatus.COMPLETED, { ok: true });
+  const completedTask = useVisionOSStore.getState().tasks.find((t) => t.id === serverTaskId);
   assert.equal(completedTask?.status, TaskStatus.COMPLETED);
+  assert.deepEqual(completedTask?.outputResult, { ok: true });
 });
 
-test('VisionOS store handles sovereign approval resolution', () => {
+test('VisionOS store resolves sovereign approvals with signature and filters PENDING count', () => {
   const store = useVisionOSStore.getState();
+  const beforePending = selectPendingApprovalsCount(store);
   const approvalId = 'appr-test-123';
+  const sig = 'a'.repeat(64);
+  const decidedAt = '2026-12-22T09:00:00Z';
 
   store.addApprovalRequest({
     id: approvalId,
-    taskId: 'task-test-999',
+    taskId: 'task-server-999',
     taskTitle: 'Test Sovereign Task',
     actionType: 'CIRCUIT_OVERRIDE',
     impactAssessment: 'Test impact',
@@ -60,7 +70,25 @@ test('VisionOS store handles sovereign approval resolution', () => {
     status: 'PENDING',
   });
 
-  store.resolveApproval(approvalId, 'APPROVED');
-  const approval = useVisionOSStore.getState().pendingApprovals.find((a) => a.id === approvalId);
+  assert.equal(selectPendingApprovalsCount(useVisionOSStore.getState()), beforePending + 1);
+
+  store.resolveApproval(approvalId, 'APPROVED', sig, decidedAt);
+  const afterState = useVisionOSStore.getState();
+  const approval = afterState.pendingApprovals.find((a) => a.id === approvalId);
   assert.equal(approval?.status, 'APPROVED');
+  assert.equal(approval?.signatureSha256, sig);
+  assert.equal(approval?.decidedAt, decidedAt);
+  assert.equal(selectPendingApprovalsCount(afterState), beforePending);
+  assert.equal(
+    selectPendingApprovals(afterState).find((a) => a.id === approvalId),
+    undefined
+  );
+});
+
+test('VisionOS store switches cleanly between live and simulation modes', () => {
+  const store = useVisionOSStore.getState();
+  store.setExecutionMode('simulation');
+  assert.equal(useVisionOSStore.getState().executionMode, 'simulation');
+  store.setExecutionMode('live');
+  assert.equal(useVisionOSStore.getState().executionMode, 'live');
 });

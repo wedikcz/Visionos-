@@ -10,7 +10,7 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, AsyncGenerator, Dict, List, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 import litellm
 from litellm import acompletion, aembedding
@@ -25,7 +25,7 @@ litellm.set_verbose = False
 
 class GatewayMessage(BaseModel):
     role: str = Field(..., pattern="^(system|user|assistant|tool)$")
-    content: str = Field(..., min_length=1)
+    content: Union[str, List[Dict[str, Any]]] = Field(..., min_length=1)
     name: Optional[str] = None
 
 
